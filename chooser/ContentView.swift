@@ -1,0 +1,219 @@
+//
+//  ContentView.swift
+//  chooser
+//
+//  Created by Julius Großmann on 26.12.25.
+//
+
+import SwiftUI
+import UIKit
+
+struct ContentView: View {
+    @StateObject private var vm = ChooserViewModel()
+    @AppStorage("winnerCount") private var winnerCount: Int = 1
+
+    @State private var isSettingsPresented: Bool = false
+    private let appName = "Choose To Lose"
+
+    private var maxWinnersForDevice: Int {
+        // Practical hardware limit: most iPhones support 5 simultaneous touches.
+        // Keep this conservative so the app doesn't feel "broken" when users can't add more fingers.
+        switch UIDevice.current.userInterfaceIdiom {
+        case .phone:
+            return 4 // needs 5 fingers (winners + 1)
+        default:
+            return 10
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            MultiTouchSurfaceRepresentable(touchPoints: Binding(
+                get: { vm.touchPoints },
+                set: { newPoints in
+                    let winners = min(max(1, winnerCount), maxWinnersForDevice)
+                    vm.updateTouchPoints(newPoints, winnersRequested: winners)
+                }
+            ))
+            .ignoresSafeArea()
+            .overlay {
+                touchOverlay
+            }
+
+            overlayChrome
+        }
+        .onAppear {
+            // Clamp any previously stored value that isn't achievable on this device.
+            winnerCount = min(max(1, winnerCount), maxWinnersForDevice)
+        }
+        .sheet(isPresented: $isSettingsPresented) {
+            SettingsView()
+        }
+    }
+
+    @ViewBuilder
+    private var overlayChrome: some View {
+        VStack {
+            HStack {
+                appBrand
+                    .padding(.leading, 14)
+                    .padding(.top, 10)
+
+                Spacer()
+                Button {
+                    isSettingsPresented = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(10)
+                        .background(.black.opacity(0.35), in: Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
+                        }
+                }
+                .accessibilityLabel("Settings")
+                .padding(.trailing, 14)
+                .padding(.top, 10)
+            }
+            Spacer()
+            statusText
+                .padding(.bottom, 28)
+        }
+        .allowsHitTesting(true)
+    }
+
+    private var appBrand: some View {
+        Text(appName)
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.65))
+            .shadow(color: .black.opacity(0.35), radius: 6, x: 0, y: 2)
+            // Important: don't steal touches from the multi-touch surface; user can still place a finger "over" the title.
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var statusText: some View {
+        let winners = min(max(1, winnerCount), maxWinnersForDevice)
+        let required = winners + 1
+        let needed = max(0, required - vm.touchPoints.count)
+
+        let text: String = {
+            switch vm.phase {
+            case .idle:
+                if vm.touchPoints.isEmpty {
+                    return "Place fingers and hold to choose"
+                }
+                if needed > 0 {
+                    return needed == 1 ? "Add 1 more finger" : "Add \(needed) more fingers"
+                }
+                return ""
+            case .countingDown:
+                return ""
+            case .selected:
+                return "Selected! Lift all fingers to reset"
+            }
+        }()
+
+        if text.isEmpty {
+            EmptyView()
+        } else {
+        Text(text)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.black.opacity(0.35), in: Capsule())
+            .opacity(vm.touchPoints.isEmpty ? 1.0 : 0.95)
+            .animation(.easeInOut(duration: 0.2), value: vm.phase)
+        }
+    }
+
+    @ViewBuilder
+    private var touchOverlay: some View {
+        ZStack {
+            ForEach(vm.touchPoints) { point in
+                FingerCircle(
+                    color: point.color.swiftUIColor,
+                    isWinner: isWinner(pointID: point.id),
+                    isRevealed: isSelectionRevealed,
+                    isCountingDown: isCountingDown
+                )
+                .position(x: point.location.x, y: point.location.y)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: vm.touchPoints)
+        .animation(.easeInOut(duration: 0.25), value: vm.phase)
+    }
+
+    private var isCountingDown: Bool {
+        if case .countingDown = vm.phase { return true }
+        return false
+    }
+
+    private var isSelectionRevealed: Bool {
+        if case .selected = vm.phase { return true }
+        return false
+    }
+
+    private func isWinner(pointID: ObjectIdentifier) -> Bool {
+        guard case let .selected(winnerIDs) = vm.phase else { return false }
+        return winnerIDs.contains(pointID)
+    }
+}
+
+#Preview {
+    ContentView()
+}
+
+private struct FingerCircle: View {
+    let color: Color
+    let isWinner: Bool
+    let isRevealed: Bool
+    let isCountingDown: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            // Slow, smooth pulse while counting down (instead of jitter).
+            let pulseEnabled = isCountingDown && !isRevealed && !reduceMotion
+            let pulseFrequencyHz = 0.85
+            let pulseAmplitude: CGFloat = 0.06
+            let pulse = pulseEnabled ? (1.0 + pulseAmplitude * CGFloat(sin(t * 2.0 * Double.pi * pulseFrequencyHz))) : 1.0
+
+            Circle()
+                .fill(color)
+                .overlay {
+                    if isRevealed && isWinner {
+                        Circle()
+                            .stroke(.white.opacity(0.9), lineWidth: 4)
+                    }
+                }
+                .frame(width: diameter, height: diameter)
+                .opacity(opacity)
+                .shadow(color: color.opacity(isWinner && isRevealed ? 0.75 : 0.45), radius: isWinner && isRevealed ? 22 : 14)
+                .scaleEffect(scale * pulse)
+        }
+    }
+
+    private var diameter: CGFloat {
+        // Slightly larger by default so fingers are easier to see.
+        (isWinner && isRevealed) ? 160 : 140
+    }
+
+    private var opacity: Double {
+        guard isRevealed else { return 0.9 }
+        return isWinner ? 1.0 : 0.18
+    }
+
+    private var scale: CGFloat {
+        guard isRevealed else { return 1.0 }
+        return isWinner ? 1.05 : 0.92
+    }
+}

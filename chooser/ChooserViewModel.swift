@@ -1,0 +1,98 @@
+import Foundation
+import Combine
+import UIKit
+
+@MainActor
+final class ChooserViewModel: ObservableObject {
+    enum Phase: Equatable {
+        case idle
+        case countingDown(startedAt: Date)
+        case selected(winnerIDs: Set<ObjectIdentifier>)
+    }
+
+    @Published private(set) var touchPoints: [TouchPoint] = []
+    @Published private(set) var phase: Phase = .idle
+
+    private var countdownTask: Task<Void, Never>?
+    private var lastTouchIDs: Set<ObjectIdentifier> = []
+
+    private let selectionHaptic = UINotificationFeedbackGenerator()
+
+    func updateTouchPoints(_ points: [TouchPoint], winnersRequested: Int) {
+        touchPoints = points
+        let ids = Set(points.map(\.id))
+        let requiredFingerCount = requiredFingerCountForSelection(winnersRequested: winnersRequested)
+
+        switch phase {
+        case .idle:
+            if points.count >= requiredFingerCount {
+                startCountdown(ids: ids, winnersRequested: winnersRequested)
+            }
+
+        case .countingDown:
+            if points.count < requiredFingerCount {
+                cancelCountdown()
+                phase = .idle
+            } else if ids != lastTouchIDs {
+                // Touch set changed while holding; restart 3s hold.
+                startCountdown(ids: ids, winnersRequested: winnersRequested)
+            }
+
+        case .selected:
+            // Require all fingers lifted to reset.
+            if points.isEmpty {
+                phase = .idle
+                lastTouchIDs = []
+            }
+        }
+    }
+
+    private func startCountdown(ids: Set<ObjectIdentifier>, winnersRequested: Int) {
+        cancelCountdown()
+        lastTouchIDs = ids
+        phase = .countingDown(startedAt: Date())
+
+        countdownTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            } catch {
+                // Cancelled countdowns must not proceed to selecting winners.
+                return
+            }
+            await self?.finishCountdown(winnersRequested: winnersRequested)
+        }
+    }
+
+    private func finishCountdown(winnersRequested: Int) {
+        guard case .countingDown = phase else { return }
+        let requiredFingerCount = requiredFingerCountForSelection(winnersRequested: winnersRequested)
+        guard touchPoints.count >= requiredFingerCount else {
+            phase = .idle
+            return
+        }
+
+        // Enforced rule: need at least one more finger than winners.
+        let winnerCount = max(0, min(winnersRequested, touchPoints.count - 1))
+        let shuffled = touchPoints.shuffled()
+        let winnerIDs = Set(shuffled.prefix(winnerCount).map(\.id))
+
+        selectionHaptic.prepare()
+        selectionHaptic.notificationOccurred(.success)
+
+        phase = .selected(winnerIDs: winnerIDs)
+        countdownTask = nil
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+    }
+
+    private func requiredFingerCountForSelection(winnersRequested: Int) -> Int {
+        // At least one more finger than the number of winners.
+        // Winner count is expected to be >= 1 from Settings, but keep it safe anyway.
+        max(1, winnersRequested) + 1
+    }
+}
+
+
