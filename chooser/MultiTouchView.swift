@@ -4,6 +4,7 @@ final class MultiTouchView: UIView {
     var onTouchPointsChanged: (([TouchPoint]) -> Void)?
 
     private var pointsByTouchID: [ObjectIdentifier: TouchPoint] = [:]
+    private var touchOrder: [ObjectIdentifier] = []
 
     private let impact = UIImpactFeedbackGenerator(style: .light)
 
@@ -25,6 +26,9 @@ final class MultiTouchView: UIView {
             let id = ObjectIdentifier(touch)
             let location = touch.location(in: self)
             pointsByTouchID[id] = TouchPoint(id: id, location: location, color: .random())
+            if !touchOrder.contains(id) {
+                touchOrder.append(id)
+            }
             impact.impactOccurred(intensity: 0.6)
         }
         publish()
@@ -56,12 +60,15 @@ final class MultiTouchView: UIView {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             pointsByTouchID.removeValue(forKey: id)
+            if let index = touchOrder.firstIndex(of: id) {
+                touchOrder.remove(at: index)
+            }
         }
         publish()
     }
 
     private func publish() {
-        let points = Array(pointsByTouchID.values)
+        let points = touchOrder.compactMap { pointsByTouchID[$0] }
         if Thread.isMainThread {
             onTouchPointsChanged?(points)
         } else {

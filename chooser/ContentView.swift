@@ -6,25 +6,16 @@
 //
 
 import SwiftUI
-import UIKit
 
 struct ContentView: View {
     @StateObject private var vm = ChooserViewModel()
     @AppStorage("winnerCount") private var winnerCount: Int = 1
+    @AppStorage("cheatEnabled") private var cheatEnabled: Bool = false
+    @AppStorage("cheatIndex") private var cheatIndex: Int = 1
+    @AppStorage("languageCode") private var languageCode: String = "en"
 
     @State private var isSettingsPresented: Bool = false
     private let appName = "Choose To Lose"
-
-    private var maxWinnersForDevice: Int {
-        // Practical hardware limit: most iPhones support 5 simultaneous touches.
-        // Keep this conservative so the app doesn't feel "broken" when users can't add more fingers.
-        switch UIDevice.current.userInterfaceIdiom {
-        case .phone:
-            return 4 // needs 5 fingers (winners + 1)
-        default:
-            return 10
-        }
-    }
 
     var body: some View {
         ZStack {
@@ -33,8 +24,12 @@ struct ContentView: View {
             MultiTouchSurfaceRepresentable(touchPoints: Binding(
                 get: { vm.touchPoints },
                 set: { newPoints in
-                    let winners = min(max(1, winnerCount), maxWinnersForDevice)
-                    vm.updateTouchPoints(newPoints, winnersRequested: winners)
+                    vm.updateTouchPoints(
+                        newPoints,
+                        winnersRequested: winnerCount,
+                        cheatEnabled: cheatEnabled,
+                        cheatIndex: cheatIndex
+                    )
                 }
             ))
             .ignoresSafeArea()
@@ -44,12 +39,18 @@ struct ContentView: View {
 
             overlayChrome
         }
-        .onAppear {
-            // Clamp any previously stored value that isn't achievable on this device.
-            winnerCount = min(max(1, winnerCount), maxWinnersForDevice)
-        }
         .sheet(isPresented: $isSettingsPresented) {
             SettingsView()
+        }
+        .onAppear {
+            if winnerCount > 4 {
+                winnerCount = 4
+            }
+        }
+        .onChange(of: winnerCount) { oldValue, newValue in
+            if newValue > 4 {
+                winnerCount = 4
+            }
         }
     }
 
@@ -75,7 +76,7 @@ struct ContentView: View {
                                 .strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1)
                         }
                 }
-                .accessibilityLabel("Settings")
+                .accessibilityLabel(copy(en: "Settings", de: "Einstellungen"))
                 .padding(.trailing, 14)
                 .padding(.top, 10)
             }
@@ -97,24 +98,25 @@ struct ContentView: View {
 
     @ViewBuilder
     private var statusText: some View {
-        let winners = min(max(1, winnerCount), maxWinnersForDevice)
-        let required = winners + 1
+        let required = max(1, winnerCount) + 1
         let needed = max(0, required - vm.touchPoints.count)
 
         let text: String = {
             switch vm.phase {
             case .idle:
                 if vm.touchPoints.isEmpty {
-                    return "Place fingers and hold to choose"
+                    return copy(en: "Place fingers and hold to choose", de: "Finger auflegen und halten, um zu wählen")
                 }
                 if needed > 0 {
-                    return needed == 1 ? "Add 1 more finger" : "Add \(needed) more fingers"
+                    return needed == 1
+                        ? copy(en: "Add 1 more finger", de: "Noch 1 Finger hinzufügen")
+                        : copy(en: "Add \(needed) more fingers", de: "Noch \(needed) Finger hinzufügen")
                 }
                 return ""
             case .countingDown:
                 return ""
             case .selected:
-                return "Selected! Lift all fingers to reset"
+                return copy(en: "Selected! Lift all fingers to reset", de: "Ausgewählt! Alle Finger anheben zum Zurücksetzen")
             }
         }()
 
@@ -164,12 +166,19 @@ struct ContentView: View {
         guard case let .selected(winnerIDs) = vm.phase else { return false }
         return winnerIDs.contains(pointID)
     }
+
+    private var isGerman: Bool {
+        languageCode == "de"
+    }
+
+    private func copy(en: String, de: String) -> String {
+        isGerman ? de : en
+    }
 }
 
 #Preview {
     ContentView()
 }
-
 private struct FingerCircle: View {
     let color: Color
     let isWinner: Bool
@@ -217,3 +226,4 @@ private struct FingerCircle: View {
         return isWinner ? 1.05 : 0.92
     }
 }
+
