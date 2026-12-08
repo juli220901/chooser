@@ -36,6 +36,13 @@ struct ContentView: View {
             .overlay {
                 touchOverlay
             }
+            #if DEBUG
+            .background {
+                GeometryReader { geo in
+                    Color.clear.onAppear { startDemoIfRequested(size: geo.size) }
+                }
+            }
+            #endif
 
             overlayChrome
         }
@@ -174,6 +181,18 @@ struct ContentView: View {
     private func copy(en: String, de: String) -> String {
         isGerman ? de : en
     }
+
+    #if DEBUG
+    /// Launch argument `-demo countdown|winner|settings` sets up a fixed scene for screenshots.
+    private func startDemoIfRequested(size: CGSize) {
+        guard let value = UserDefaults.standard.string(forKey: "demo") else { return }
+        if value == "settings" {
+            isSettingsPresented = true
+        } else if let scene = ChooserViewModel.DemoScene(rawValue: value) {
+            vm.showDemo(scene, in: size)
+        }
+    }
+    #endif
 }
 
 #Preview {

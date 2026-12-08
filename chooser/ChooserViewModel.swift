@@ -134,6 +134,40 @@ final class ChooserViewModel: ObservableObject {
         // Winner count is expected to be >= 1 from Settings, but keep it safe anyway.
         max(1, winnersRequested) + 1
     }
+
+    #if DEBUG
+    /// Placeholder objects that stand in for UITouch instances, so demo points get stable identities.
+    private var demoTouchTokens: [NSObject] = []
+
+    /// Shows a fixed scene without real fingers, for screenshots in the simulator
+    /// (which can't produce more than two touches). Debug builds only.
+    func showDemo(_ demo: DemoScene, in size: CGSize) {
+        cancelCountdown()
+        let layout: [(x: CGFloat, y: CGFloat, hue: Double)] = [
+            (0.28, 0.30, 0.58), (0.72, 0.36, 0.93), (0.34, 0.62, 0.12), (0.70, 0.70, 0.36)
+        ]
+        demoTouchTokens = layout.map { _ in NSObject() }
+        touchPoints = zip(demoTouchTokens, layout).map { token, spot in
+            TouchPoint(
+                id: ObjectIdentifier(token),
+                location: CGPoint(x: size.width * spot.x, y: size.height * spot.y),
+                color: .fromHSB(h: spot.hue, s: 0.85, b: 0.95)
+            )
+        }
+        lastTouchIDs = Set(touchPoints.map(\.id))
+
+        switch demo {
+        case .countdown:
+            phase = .countingDown(startedAt: Date())
+        case .winner:
+            phase = .selected(winnerIDs: [touchPoints[2].id])
+        }
+    }
+
+    enum DemoScene: String {
+        case countdown, winner
+    }
+    #endif
 }
 
 
